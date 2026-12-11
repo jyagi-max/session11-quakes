@@ -1,204 +1,345 @@
+
 import 'dart:convert';
 
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:http/http.dart' as http;
 import 'package:http/testing.dart';
+
 import 'package:session11_quakes/main.dart';
 
-class FakeHttpClient extends http.BaseClient {
-  FakeHttpClient(this.handler);
-
-  final Future<http.Response> Function(http.BaseRequest request) handler;
-
-  @override
-  Future<http.StreamedResponse> send(http.BaseRequest request) async {
-    final response = await handler(request);
-    return http.StreamedResponse(
-      Stream.value(utf8.encode(response.body)),
-      response.statusCode,
-      headers: response.headers,
-    );
-  }
-}
-
-const String feedXml = r'''<?xml version="1.0" encoding="UTF-8"?>
-<feed xmlns="http://www.w3.org/2005/Atom">
-  <title>気象庁 地震情報</title>
-  <entry>
-    <title>震源・震度情報 2024年1月1日 9時10分頃 令和6年能登半島地震について マグニチュード7.6 最大震度7</title>
-    <link href="https://www.jma.go.jp/bosai/map.html#7/37.499/137.245/contents=hypo" />
-    <id>https://www.data.jma.go.jp/developer/xml/feed/eqvol.xml#20240101091000_0_VXSE51_000</id>
-    <published>2024-01-01T00:10:00Z</published>
-    <updated>2024-01-01T00:10:00Z</updated>
-  </entry>
-  <entry>
-    <title>震源・震度情報 2024年1月2日 10時20分頃 石川県能登地方 マグニチュード6.1 最大震度5強</title>
-    <link href="https://example.com/quake2" />
-    <id>https://www.data.jma.go.jp/developer/xml/feed/eqvol.xml#20240102102000_0_VXSE51_001</id>
-    <published>2024-01-02T01:20:00Z</published>
-    <updated>2024-01-02T01:20:00Z</updated>
-  </entry>
-  <entry>
-    <title>震源・震度情報 2024年1月3日 11時30分頃 石川県能登地方 マグニチュード5.5 最大震度5弱</title>
-    <link href="https://example.com/quake3" />
-    <id>https://www.data.jma.go.jp/developer/xml/feed/eqvol.xml#20240103113000_0_VXSE51_002</id>
-    <published>2024-01-03T02:30:00Z</published>
-    <updated>2024-01-03T02:30:00Z</updated>
-  </entry>
-  <entry>
-    <title>震源・震度情報 2024年1月4日 12時40分頃 石川県能登地方 マグニチュード4.8 最大震度4</title>
-    <link href="https://example.com/quake4" />
-    <id>https://www.data.jma.go.jp/developer/xml/feed/eqvol.xml#20240104124000_0_VXSE51_003</id>
-    <published>2024-01-04T03:40:00Z</published>
-    <updated>2024-01-04T03:40:00Z</updated>
-  </entry>
-  <entry>
-    <title>震度速報 2024年1月5日 13時50分頃 石川県能登地方</title>
-    <link href="https://example.com/quake5" />
-    <id>https://www.data.jma.go.jp/developer/xml/feed/eqvol.xml#20240105135000_0_VXSE51_004</id>
-    <published>2024-01-05T04:50:00Z</published>
-    <updated>2024-01-05T04:50:00Z</updated>
-  </entry>
-</feed>
-''';
-
-Quake makeQuake({double? magnitude, String title = '震源・震度情報 テスト'}) {
-  return Quake(
-    title: title,
-    link: 'https://example.com/quake',
-    published: '2024-01-01T00:00:00Z',
-    magnitude: magnitude,
-    code: 'test-code',
-    updated: '2024-01-01T00:00:00Z',
-  );
-}
 void main() {
-  group('filterQuakesByMagnitude', () {
-    test('returns all quakes when filter is all', () {
-      final quakes = [
-        makeQuake(magnitude: 7.6),
-        makeQuake(magnitude: 4.8),
-        makeQuake(magnitude: null),
-      ];
-      final result = filterQuakesByMagnitude(quakes, MagnitudeFilter.all);
-      expect(result.length, 3);
-    });
+  final feed = QuakeFeed.parse(sampleJson);
 
-    test('returns only M5.0 or greater when filter is m5', () {
-      final quakes = [
-        makeQuake(magnitude: 7.6),
-        makeQuake(magnitude: 6.1),
-        makeQuake(magnitude: 5.5),
-        makeQuake(magnitude: 5.0),
-        makeQuake(magnitude: 4.8),
-        makeQuake(magnitude: null),
-      ];
-      final result = filterQuakesByMagnitude(quakes, MagnitudeFilter.m5);
-      expect(result.length, 4);
-      expect(result.every((q) => q.magnitude! >= 5.0), isTrue);
-    });
+  // ========================================
+  // 絞り込み機能：単体テスト5件
+  // ========================================
 
-    test('returns only M6.0 or greater when filter is m6', () {
-      final quakes = [
-        makeQuake(magnitude: 7.6),
-        makeQuake(magnitude: 6.1),
-        makeQuake(magnitude: 6.0),
-        makeQuake(magnitude: 5.5),
-        makeQuake(magnitude: null),
-      ];
-      final result = filterQuakesByMagnitude(quakes, MagnitudeFilter.m6);
-      expect(result.length, 3);
-      expect(result.every((q) => q.magnitude! >= 6.0), isTrue);
-    });
+  group('Filter: deterministic fixture', () {
+    test(
+      'all preserves order and includes unknown; does not mutate input',
+      () {
+        final before =
+            feed.events.map((q) => q.id).toList();
 
-    test('returns only M7.0 or greater when filter is m7', () {
-      final quakes = [
-        makeQuake(magnitude: 7.6),
-        makeQuake(magnitude: 7.0),
-        makeQuake(magnitude: 6.1),
-        makeQuake(magnitude: null),
-      ];
-      final result = filterQuakesByMagnitude(quakes, MagnitudeFilter.m7);
-      expect(result.length, 2);
-      expect(result.every((q) => q.magnitude! >= 7.0), isTrue);
-    });
+        final all = filterQuakes(feed.events, null);
 
-    test('excludes quakes with null magnitude when filter is not all', () {
-      final quakes = [
-        makeQuake(magnitude: null),
-        makeQuake(magnitude: null),
-        makeQuake(magnitude: 7.6),
-      ];
-      expect(
-        filterQuakesByMagnitude(quakes, MagnitudeFilter.m5).length,
-        1,
-      );
-      expect(
-        filterQuakesByMagnitude(quakes, MagnitudeFilter.m6).length,
-        1,
-      );
-      expect(
-        filterQuakesByMagnitude(quakes, MagnitudeFilter.m7).length,
-        1,
-      );
-    });
-  });
-  group('regression', () {
-    test('extractMagnitude returns magnitude from title', () {
-      expect(
-        extractMagnitude('震源・震度情報 マグニチュード6.1 最大震度5強'),
-        6.1,
-      );
-      expect(extractMagnitude('震度速報'), isNull);
-    });
+        expect(all.map((q) => q.id), before);
+        expect(all.length, 6);
+        expect(all.any((q) => q.mag == null), isTrue);
+        expect(identical(all, feed.events), isFalse);
 
-    test('parseQuakes parses feed entries', () {
-      final quakes = parseQuakes(feedXml);
-      expect(quakes.length, 5);
-      expect(quakes[0].magnitude, 7.6);
-      expect(quakes[0].code, '20240101091000_0_VXSE51_000');
-      expect(quakes[4].magnitude, isNull);
-    });
+        all.clear();
 
-    test('fetchQuakes returns quakes from feed', () async {
-      final client = FakeHttpClient(
-        (request) async => http.Response(feedXml, 200),
-      );
-      final quakes = await fetchQuakes(client: client);
-      expect(quakes.length, 5);
-      expect(quakes[0].magnitude, 7.6);
-      expect(quakes[0].code, '20240101091000_0_VXSE51_000');
-    });
-
-    test('fetchQuakes throws on non-200 response', () async {
-      final client = FakeHttpClient(
-        (request) async => http.Response('Not Found', 404),
-      );
-      expect(() => fetchQuakes(client: client), throwsException);
-    });
-  });
-  testWidgets('shows ChoiceChip filters', (tester) async {
-    final client = FakeHttpClient(
-      (request) async => http.Response(feedXml, 200),
+        expect(feed.events.map((q) => q.id), before);
+      },
     );
-    await tester.pumpWidget(
-      MaterialApp(
-        home: QuakeListPage(client: client),
-      ),
+
+    test(
+      'M5 includes boundary, excludes lower and unknown',
+      () {
+        final result = filterQuakes(feed.events, 5.0);
+
+        expect(
+          result.map((q) => q.mag),
+          [6.1, 5.2, 5.0],
+        );
+      },
     );
-    await tester.pump();
-    await tester.pump(const Duration(milliseconds: 100));
-    expect(find.byType(ChoiceChip), findsNWidgets(4));
-    expect(find.text('全件'), findsOneWidget);
-    expect(find.text('M5.0以上'), findsOneWidget);
-    expect(find.text('M6.0以上'), findsOneWidget);
-    expect(find.text('M7.0以上'), findsOneWidget);
-    await tester.tap(find.text('M7.0以上'));
-    await tester.pump();
-    expect(find.textContaining('マグニチュード7.6'), findsOneWidget);
-    expect(find.textContaining('マグニチュード6.1'), findsNothing);
+
+    test('M6 gives one event', () {
+      final result = filterQuakes(feed.events, 6.0);
+
+      expect(
+        result.map((q) => q.mag),
+        [6.1],
+      );
+    });
+
+    test('M7 gives zero; empty list is valid', () {
+      expect(
+        filterQuakes(feed.events, 7.0),
+        isEmpty,
+      );
+
+      expect(
+        filterQuakes([], null),
+        isEmpty,
+      );
+    });
+
+    test('filter all events before limiting to ten', () {
+      final data = [
+        for (var i = 0; i < 11; i++)
+          Quake(
+            'new-$i',
+            4.8,
+            'sample',
+            100 - i,
+            '{}',
+          ),
+        const Quake(
+          'old-match',
+          5.0,
+          'sample',
+          1,
+          '{}',
+        ),
+      ];
+
+      expect(
+        filterQuakes(data, 5.0)
+            .take(10)
+            .map((q) => q.id),
+        ['old-match'],
+      );
+    });
   });
+
+  // ========================================
+  // 第10回の機能を守る回帰テスト4件
+  // ========================================
+
+  group('Regression: API contract and parser', () {
+    test(
+      'parser preserves source count and sorts newest first',
+      () {
+        expect(feed.receivedCount, 6);
+
+        expect(
+          feed.events.map((q) => q.id),
+          [
+            'training-F',
+            'training-E',
+            'training-D',
+            'training-C',
+            'training-B',
+            'training-A',
+          ],
+        );
+
+        expect(feed.events.last.mag, 4.5);
+        expect(feed.events.first.mag, isNull);
+
+        expect(
+          jst(0),
+          '1970-01-01 09:00:00 JST',
+        );
+      },
+    );
+
+    test('GET 200 and UTF-8 body returns feed', () async {
+      final client = MockClient((request) async {
+        expect(request.method, 'GET');
+        expect(request.url, Uri.parse(feedUrl));
+
+        return http.Response.bytes(
+          utf8.encode(sampleJson),
+          200,
+        );
+      });
+
+      addTearDown(client.close);
+
+      final result = await fetchFeed(client);
+
+      expect(result.events.length, 6);
+      expect(
+        result.events.first.place,
+        contains('架空'),
+      );
+    });
+
+    test(
+      'HTTP 503 fails rather than showing zero',
+      () async {
+        final client = MockClient(
+          (_) async => http.Response(
+            'unavailable',
+            503,
+          ),
+        );
+
+        addTearDown(client.close);
+
+        await expectLater(
+          fetchFeed(client),
+          throwsFormatException,
+        );
+      },
+    );
+
+    test('invalid JSON fails', () async {
+      final client = MockClient(
+        (_) async => http.Response(
+          'not json',
+          200,
+        ),
+      );
+
+      addTearDown(client.close);
+
+      await expectLater(
+        fetchFeed(client),
+        throwsFormatException,
+      );
+    });
+  });
+
+  // ========================================
+  // Widgetテスト1件
+  // ========================================
+
+  testWidgets(
+    'Sample UI changes counts, empty message and restores all',
+    (tester) async {
+      tester.view.physicalSize = const Size(
+        1000,
+        1400,
+      );
+
+      tester.view.devicePixelRatio = 1.0;
+
+      addTearDown(tester.view.resetPhysicalSize);
+      addTearDown(tester.view.resetDevicePixelRatio);
+
+      final counts = find.byKey(
+        const ValueKey('session11-counts'),
+      );
+
+      final emptyFilter = find.byKey(
+        const ValueKey('session11-empty-filter'),
+      );
+
+      final emptyFeed = find.byKey(
+        const ValueKey('session11-empty-feed'),
+      );
+
+      String visibleTexts() {
+        return tester
+            .widgetList<Text>(find.byType(Text))
+            .map(
+              (widget) =>
+                  widget.data ??
+                  widget.textSpan?.toPlainText() ??
+                  '',
+            )
+            .join(' | ');
+      }
+
+      Future<void> selectFilter(String label) async {
+        final chip = find.widgetWithText(
+          ChoiceChip,
+          label,
+        );
+
+        expect(
+          chip,
+          findsOneWidget,
+          reason: visibleTexts(),
+        );
+
+        await tester.ensureVisible(chip);
+        await tester.pumpAndSettle();
+
+        expect(
+          chip.hitTestable(),
+          findsOneWidget,
+        );
+
+        await tester.tap(chip.hitTestable());
+        await tester.pumpAndSettle();
+
+        expect(
+          tester.widget<ChoiceChip>(chip).selected,
+          isTrue,
+        );
+      }
+
+      void verifyCounts(int matched) {
+        expect(
+          counts,
+          findsOneWidget,
+          reason: visibleTexts(),
+        );
+
+        expect(
+          tester.widget<Text>(counts).data,
+          '受信レコード 6件／地震 6件'
+          '／一致 $matched件／表示 $matched件'.replaceAll(
+            '$matched件',
+            '${matched}件',
+          ),
+        );
+
+        expect(emptyFeed, findsNothing);
+      }
+
+      await tester.pumpWidget(
+        const Session11App(),
+      );
+
+      final sample = find.widgetWithText(
+        OutlinedButton,
+        '模擬データで練習',
+      );
+
+      expect(sample, findsOneWidget);
+
+      await tester.ensureVisible(sample);
+      await tester.pumpAndSettle();
+
+      expect(
+        sample.hitTestable(),
+        findsOneWidget,
+      );
+
+      await tester.tap(sample.hitTestable());
+      await tester.pumpAndSettle();
+
+      // 全件表示：6件。
+      verifyCounts(6);
+      expect(emptyFilter, findsNothing);
+
+      // M5.0以上：3件。
+      await selectFilter('M5.0以上');
+
+      verifyCounts(3);
+      expect(emptyFilter, findsNothing);
+
+      // M7.0以上：0件。
+      await selectFilter('M7.0以上');
+
+      verifyCounts(0);
+
+      expect(
+        emptyFilter,
+        findsOneWidget,
+        reason: visibleTexts(),
+      );
+
+      expect(
+        tester.widget<Text>(emptyFilter).data,
+        '条件に一致する地震は0件です（取得失敗ではありません）',
+      );
+
+      await tester.ensureVisible(emptyFilter);
+      await tester.pumpAndSettle();
+
+      expect(
+        tester
+            .getRect(find.byType(ListView))
+            .contains(tester.getCenter(emptyFilter)),
+        isTrue,
+      );
+
+      // 全件へ戻す：6件。
+      await selectFilter('全件');
+
+      verifyCounts(6);
+      expect(emptyFilter, findsNothing);
+    },
+  );
 }
 
 // END SESSION11 TEST
